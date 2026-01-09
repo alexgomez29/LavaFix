@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import Sidebar from './Sidebar';
-import { Client, PaymentRecord, Notification, Message } from '../types';
+import { Client, PaymentRecord, Notification } from '../types';
 import { sendChatMessage } from '../services/geminiService';
 
 const Dashboard = () => {
@@ -37,6 +37,13 @@ const Dashboard = () => {
         { id: 'n2', title: 'Ingresos Totales', message: 'Has recibido Q600.00 hoy.', type: 'success', timestamp: new Date().toISOString() }
     ]);
 
+    // Chatbot State
+    const [isChatOpen, setIsChatOpen] = useState(false);
+    const [chatInput, setChatInput] = useState('');
+    const [chatMessages, setChatMessages] = useState<{role: 'user' | 'model', text: string}[]>([]);
+    const [isChatLoading, setIsChatLoading] = useState(false);
+    const chatEndRef = useRef<HTMLDivElement>(null);
+
     // Modal States
     const [isClientModalOpen, setIsClientModalOpen] = useState(false);
     const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -47,14 +54,12 @@ const Dashboard = () => {
     const [paymentNote, setPaymentNote] = useState('');
     const fileInputRef = useRef<HTMLInputElement>(null);
 
-    // Chatbot States
-    const [isChatOpen, setIsChatOpen] = useState(false);
-    const [chatMessages, setChatMessages] = useState<Message[]>([
-        { id: '0', role: 'model', text: '¡Hola! Soy tu asistente de negocios LavaFix. ¿En qué puedo ayudarte hoy?', timestamp: new Date() }
-    ]);
-    const [chatInput, setChatInput] = useState('');
-    const [isChatTyping, setIsChatTyping] = useState(false);
-    const chatEndRef = useRef<HTMLDivElement>(null);
+    // --- Effects ---
+    useEffect(() => {
+        if (isChatOpen) {
+            chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }
+    }, [chatMessages, isChatOpen]);
 
     // --- Stats Calculations ---
     const totalClients = clients.length;
@@ -301,30 +306,27 @@ Teléfono: 37080233
     const handleChatSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!chatInput.trim()) return;
-
-        const userMsg: Message = { id: Date.now().toString(), role: 'user', text: chatInput, timestamp: new Date() };
-        setChatMessages(prev => [...prev, userMsg]);
+        
+        const userMsg = chatInput;
         setChatInput('');
-        setIsChatTyping(true);
+        setChatMessages(prev => [...prev, { role: 'user', text: userMsg }]);
+        setIsChatLoading(true);
 
         try {
-            const context = `Contexto: ${totalClients} clientes, ${pendingCount} pendientes, Ingresos Q${totalIncome}.`;
-            const history = chatMessages.map(m => ({ role: m.role, parts: [{ text: m.text }] }));
-            const promptWithContext = `[SISTEMA: Eres asistente LavaFix. ${context}] ${chatInput}`;
-            
-            const result = await sendChatMessage(history, promptWithContext);
-            const modelMsg: Message = { id: (Date.now() + 1).toString(), role: 'model', text: result.text || "...", timestamp: new Date() };
-            setChatMessages(prev => [...prev, modelMsg]);
+            const historyForApi = chatMessages.map(m => ({
+                role: m.role,
+                parts: [{ text: m.text }]
+            }));
+
+            const response = await sendChatMessage(historyForApi, userMsg);
+            setChatMessages(prev => [...prev, { role: 'model', text: response.text || "Lo siento, no tengo respuesta para eso." }]);
         } catch (error) {
-            setChatMessages(prev => [...prev, { id: Date.now().toString(), role: 'model', text: "Error de conexión.", timestamp: new Date() }]);
+            console.error(error);
+            setChatMessages(prev => [...prev, { role: 'model', text: "Lo siento, hubo un error de conexión." }]);
         } finally {
-            setIsChatTyping(false);
+            setIsChatLoading(false);
         }
     };
-
-    useEffect(() => {
-        chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [chatMessages]);
 
     // --- Render Helpers ---
 
@@ -650,6 +652,76 @@ Teléfono: 37080233
                     </div>
                 </div>
 
+                {/* --- CHATBOT UI --- */}
+                
+                {/* Chat Window */}
+                {isChatOpen && (
+                    <div className="fixed bottom-24 right-6 w-96 max-w-[calc(100vw-48px)] h-[500px] max-h-[60vh] bg-white dark:bg-[#152a26] rounded-2xl shadow-2xl flex flex-col overflow-hidden border border-[#2a3e3b] z-50 animate-fade-in-up">
+                        {/* Chat Header */}
+                        <div className="p-4 bg-primary text-[#111817] flex justify-between items-center shrink-0">
+                            <div className="flex items-center gap-2">
+                                <span className="material-symbols-outlined">smart_toy</span>
+                                <h3 className="font-bold">Asistente LavaFix</h3>
+                            </div>
+                            <button onClick={() => setIsChatOpen(false)} className="hover:bg-black/10 rounded-full p-1 transition-colors">
+                                <span className="material-symbols-outlined text-lg">close</span>
+                            </button>
+                        </div>
+                        
+                        {/* Chat Messages */}
+                        <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-background-light dark:bg-[#10221f]">
+                            {chatMessages.length === 0 && (
+                                <div className="text-center text-[#608a83] text-sm mt-10">
+                                    <span className="material-symbols-outlined text-4xl mb-2">chat</span>
+                                    <p>¡Hola! ¿En qué puedo ayudarte hoy?</p>
+                                </div>
+                            )}
+                            {chatMessages.map((msg, i) => (
+                                <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                    <div className={`max-w-[80%] p-3 rounded-xl text-sm ${
+                                        msg.role === 'user' 
+                                            ? 'bg-primary text-[#111817] rounded-br-none' 
+                                            : 'bg-white dark:bg-[#1e3a36] dark:text-gray-200 border border-gray-200 dark:border-gray-700 rounded-bl-none shadow-sm'
+                                    }`}>
+                                        {msg.text}
+                                    </div>
+                                </div>
+                            ))}
+                            {isChatLoading && (
+                                <div className="flex justify-start">
+                                    <div className="bg-white dark:bg-[#1e3a36] p-3 rounded-xl rounded-bl-none shadow-sm border border-gray-200 dark:border-gray-700">
+                                        <div className="flex gap-1">
+                                            <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"></div>
+                                            <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce delay-75"></div>
+                                            <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce delay-150"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                            <div ref={chatEndRef} />
+                        </div>
+
+                        {/* Chat Input */}
+                        <form onSubmit={handleChatSubmit} className="p-3 bg-white dark:bg-[#152a26] border-t border-[#2a3e3b] flex gap-2 shrink-0">
+                            <input 
+                                type="text" 
+                                value={chatInput}
+                                onChange={(e) => setChatInput(e.target.value)}
+                                placeholder="Escribe tu consulta..."
+                                className="flex-1 bg-[#f0f5f4] dark:bg-[#1e3631] border-none rounded-lg px-3 py-2 text-sm dark:text-white focus:ring-1 focus:ring-primary outline-none"
+                            />
+                            <button 
+                                type="submit" 
+                                disabled={!chatInput.trim() || isChatLoading}
+                                className={`p-2 rounded-lg bg-primary text-[#111817] hover:brightness-110 transition-all ${(!chatInput.trim() || isChatLoading) ? 'opacity-50 cursor-not-allowed' : ''}`}
+                            >
+                                <span className="material-symbols-outlined text-xl">send</span>
+                            </button>
+                        </form>
+                    </div>
+                )}
+
+
                 {/* --- MODALS --- */}
 
                 {/* New Client Modal */}
@@ -772,70 +844,19 @@ Teléfono: 37080233
                     </div>
                 )}
 
-                {/* New Client Floating Button */}
-                <div className="fixed bottom-24 right-6 z-40">
-                     <button onClick={() => { setCurrentClient({}); setIsClientModalOpen(true); }} className="w-14 h-14 bg-primary text-[#111817] rounded-full shadow-lg shadow-primary/30 flex items-center justify-center hover:scale-110 transition-transform" title="Nuevo Cliente">
-                        <span className="material-symbols-outlined text-3xl">add</span>
+                {/* Floating Action Buttons */}
+                <div className="fixed bottom-6 right-6 z-40 flex flex-col gap-4 items-end">
+                    {/* New Client Button */}
+                    <button onClick={() => { setCurrentClient({}); setIsClientModalOpen(true); }} className="w-12 h-12 bg-white dark:bg-[#2a3e3b] text-[#608a83] rounded-full shadow-lg flex items-center justify-center hover:scale-110 transition-transform" title="Nuevo Cliente">
+                        <span className="material-symbols-outlined text-2xl">person_add</span>
+                    </button>
+                    
+                    {/* Chatbot Button */}
+                    <button onClick={() => setIsChatOpen(!isChatOpen)} className="w-14 h-14 bg-primary text-[#111817] rounded-full shadow-lg shadow-primary/30 flex items-center justify-center hover:scale-110 transition-transform" title="Asistente IA">
+                        <span className="material-symbols-outlined text-3xl">{isChatOpen ? 'close' : 'smart_toy'}</span>
                     </button>
                 </div>
 
-                {/* AI Chatbot Widget */}
-                <div className="fixed bottom-6 right-6 z-40">
-                    {!isChatOpen && (
-                        <button onClick={() => setIsChatOpen(true)} className="w-14 h-14 bg-gradient-to-tr from-primary to-blue-500 rounded-full shadow-lg shadow-primary/30 flex items-center justify-center text-white hover:scale-110 transition-transform">
-                            <span className="material-symbols-outlined text-3xl">smart_toy</span>
-                        </button>
-                    )}
-                    
-                    {isChatOpen && (
-                        <div className="bg-white dark:bg-[#152a26] border border-gray-200 dark:border-[#2a3e3b] w-80 md:w-96 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-fade-in mb-4 mr-0">
-                            <div className="bg-gradient-to-r from-[#10221f] to-[#152a26] p-4 flex justify-between items-center border-b border-[#2a3e3b]">
-                                <div className="flex items-center gap-3">
-                                    <div className="w-8 h-8 bg-primary/20 rounded-full flex items-center justify-center text-primary">
-                                        <span className="material-symbols-outlined text-sm">smart_toy</span>
-                                    </div>
-                                    <div>
-                                        <h4 className="text-white text-sm font-bold">Asistente LavaFix</h4>
-                                        <p className="text-[#608a83] text-[10px]">En línea</p>
-                                    </div>
-                                </div>
-                                <button onClick={() => setIsChatOpen(false)} className="text-gray-400 hover:text-white">
-                                    <span className="material-symbols-outlined text-xl">close</span>
-                                </button>
-                            </div>
-                            <div className="h-80 overflow-y-auto p-4 flex flex-col gap-3 bg-gray-50 dark:bg-[#10221f]">
-                                {chatMessages.map(msg => (
-                                    <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                                        <div className={`max-w-[85%] p-3 rounded-2xl text-xs leading-relaxed ${msg.role === 'user' ? 'bg-primary text-[#111817] rounded-tr-none' : 'bg-white dark:bg-[#1e3631] text-gray-700 dark:text-gray-200 rounded-tl-none border border-gray-200 dark:border-[#2a3e3b]'}`}>
-                                            {msg.text}
-                                        </div>
-                                    </div>
-                                ))}
-                                {isChatTyping && (
-                                    <div className="flex justify-start">
-                                        <div className="bg-white dark:bg-[#1e3631] p-3 rounded-2xl rounded-tl-none border border-gray-200 dark:border-[#2a3e3b] flex gap-1">
-                                            <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce"></div>
-                                            <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce delay-75"></div>
-                                            <div className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce delay-150"></div>
-                                        </div>
-                                    </div>
-                                )}
-                                <div ref={chatEndRef} />
-                            </div>
-                            <form onSubmit={handleChatSubmit} className="p-3 bg-white dark:bg-[#152a26] border-t border-gray-200 dark:border-[#2a3e3b] flex gap-2">
-                                <input 
-                                    value={chatInput} 
-                                    onChange={(e) => setChatInput(e.target.value)}
-                                    placeholder="Pregunta algo..." 
-                                    className="flex-1 bg-gray-100 dark:bg-[#1e3631] border-none rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-primary dark:text-white"
-                                />
-                                <button type="submit" disabled={isChatTyping} className="bg-primary text-[#111817] p-2 rounded-lg hover:brightness-110 disabled:opacity-50">
-                                    <span className="material-symbols-outlined text-lg">send</span>
-                                </button>
-                            </form>
-                        </div>
-                    )}
-                </div>
             </main>
         </div>
     );
